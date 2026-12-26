@@ -26,15 +26,20 @@ export type EmitPipelineOptions = {
 export function buildEmitPipeline (options: EmitPipelineOptions = {}): (record: Record<string, unknown>) => void {
   const format = options.format ?? 'json'
   const baseSink = options.sink ?? getDefaultSink()
-  const lineSink = options.dedup === true || typeof options.dedup === 'object'
-    ? createDedupSink(baseSink, typeof options.dedup === 'object' ? options.dedup : {})
-    : baseSink
+  const dedup = options.dedup === true ? {} : options.dedup
+  const dedupSink = typeof dedup === 'object' ? createDedupSink(baseSink, dedup, format) : undefined
   const capture = options.capture ?? false
 
   return (record: Record<string, unknown>) => {
     if (capture) {
       appendLogRecord(record)
     }
-    lineSink(formatLogLine(record, format))
+    const line = formatLogLine(record, format)
+    if (dedupSink === undefined) {
+      baseSink(line)
+    } else {
+      // Every record has its own time, so compare them without it.
+      dedupSink(line, formatLogLine({ ...record, time: undefined }, format))
+    }
   }
 }

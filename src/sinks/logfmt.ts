@@ -1,6 +1,7 @@
 function escapeLogfmtValue (value: string): string {
-  if (/[\s="\\]/.test(value)) {
-    return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  // JSON quoting also escapes newlines, so a value cannot forge a second line.
+  if (/[\s="\\\u0000-\u001f]/.test(value)) {
+    return JSON.stringify(value)
   }
   return value
 }
@@ -18,6 +19,6 @@ function stringifyField (value: unknown): string {
 export function formatLogfmt (record: Record<string, unknown>): string {
   return Object.entries(record)
     .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `${key}=${stringifyField(value)}`)
+    .map(([key, value]) => `${key.replace(/[\s="\u0000-\u001f]/g, '_')}=${stringifyField(value)}`)
     .join(' ')
 }

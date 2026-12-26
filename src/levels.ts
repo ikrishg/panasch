@@ -18,9 +18,15 @@ export const LEVEL_LABELS: Record<number, LevelName> = {
   60: 'fatal'
 }
 
-export function parseLevel (level: LevelName | number): number {
+export function parseLevel (level: LevelName | 'silent' | number): number {
   if (typeof level === 'number') {
     return level
+  }
+  if (level === 'silent') {
+    return Infinity
+  }
+  if (!Object.hasOwn(LEVEL_VALUES, level)) {
+    throw new TypeError(`Unknown log level "${String(level)}". Use ${Object.keys(LEVEL_VALUES).join(', ')} or silent.`)
   }
   return LEVEL_VALUES[level]
 }

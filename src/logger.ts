@@ -9,7 +9,7 @@ import { buildEmitPipeline, type DedupOptions, type LogFormat } from './sinks/in
 export type Bindings = Record<string, unknown>
 
 export type LoggerOptions = {
-  level?: LevelName | number
+  level?: LevelName | 'silent' | number
   name?: string
   redact?: string[] | false
   otel?: boolean
@@ -93,17 +93,17 @@ function buildLogger (
       if (LEVEL_VALUES[methodLevel] < level) {
         return
       }
-      const { obj, msg } = normalizeArgs(first, second)
-      const record = buildLogRecord(
-        methodLevel,
-        bindings,
-        getLogContext(),
-        getOtelTraceFields(otel),
-        redactPaths,
-        obj,
-        msg
-      )
       try {
+        const { obj, msg } = normalizeArgs(first, second)
+        const record = buildLogRecord(
+          methodLevel,
+          bindings,
+          getLogContext(),
+          getOtelTraceFields(otel),
+          redactPaths,
+          obj,
+          msg
+        )
         if (emit !== undefined) {
           emit(record)
         } else {

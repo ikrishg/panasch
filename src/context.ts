@@ -7,50 +7,93 @@ export interface ContextRunner {
 
 let activeRunner: ContextRunner | undefined
 
-/** Install async context propagation (call once; use `panasch/context/node` on Node). */
+/** Replace the context runner. Rarely needed: AsyncLocalStorage is used when available. */
 export function setContextRunner (runner: ContextRunner): void {
   activeRunner = runner
 }
 
 export function getContextRunner (): ContextRunner {
-  if (activeRunner !== undefined) {
-    return activeRunner
-  }
-  return fallbackRunner
+  activeRunner ??= createAsyncLocalRunner() ?? fallbackRunner
+  return activeRunner
 }
 
-function isThenable (value: unknown): value is Promise<unknown> {
+type AsyncStorage = {
+  run: <T>(store: LogContext, fn: () => T) => T
+  getStore: () => LogContext | undefined
+}
+
+export function runnerFor (storage: AsyncStorage): ContextRunner {
+  return {
+    run: (store, fn) => storage.run({ ...storage.getStore(), ...store }, fn),
+    getStore: () => storage.getStore()
+  }
+}
+
+/**
+ * AsyncLocalStorage without importing `node:async_hooks`, so the core still
+ * loads where it is missing. Vercel Edge has it as a global; current Node, Bun
+ * and Workers with `nodejs_compat` hand it out through `process`.
+ */
+function createAsyncLocalRunner (): ContextRunner | undefined {
+  type Constructor = new () => AsyncStorage
+  const scope = globalThis as unknown as {
+    AsyncLocalStorage?: Constructor
+    process?: { getBuiltinModule?: (id: string) => { AsyncLocalStorage?: Constructor } | undefined }
+  }
+  try {
+    const Storage = scope.AsyncLocalStorage ??
+      scope.process?.getBuiltinModule?.('node:async_hooks')?.AsyncLocalStorage
+    return Storage === undefined ? undefined : runnerFor(new Storage())
+  } catch {
+    return undefined
+  }
+}
+
+function isThenable (value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&
     typeof value === 'object' &&
-    typeof (value as Promise<unknown>).then === 'function'
+    typeof (value as PromiseLike<unknown>).then === 'function'
   )
 }
 
-const fallbackRunner: ContextRunner = {
-  run<T> (store: LogContext, fn: () => T): T {
-    const previous = fallbackStore
-    fallbackStore = { ...previous, ...store }
-    try {
-      const result = fn()
-      if (isThenable(result)) {
-        return result.finally(() => {
-          fallbackStore = previous
-        }) as T
+/**
+ * Without AsyncLocalStorage nothing can tell which request resumed after an
+ * `await`. The context is therefore only used while its callback is running
+ * synchronously, or while it is the only one still pending. With several
+ * pending, no context is safer than another request's.
+ */
+export function createFallbackRunner (): ContextRunner {
+  let current: LogContext | undefined
+  const pending = new Set<LogContext>()
+
+  return {
+    run<T> (store: LogContext, fn: () => T): T {
+      const previous = current
+      const merged = { ...previous, ...store }
+      current = merged
+      try {
+        const result = fn()
+        if (isThenable(result)) {
+          pending.add(merged)
+          const settle = (): void => { pending.delete(merged) }
+          result.then(settle, settle)
+        }
+        return result
+      } finally {
+        current = previous
       }
-      fallbackStore = previous
-      return result
-    } catch (error) {
-      fallbackStore = previous
-      throw error
+    },
+    getStore () {
+      if (current !== undefined || pending.size !== 1) {
+        return current
+      }
+      return pending.values().next().value
     }
-  },
-  getStore (): LogContext | undefined {
-    return fallbackStore
   }
 }
 
-let fallbackStore: LogContext | undefined
+const fallbackRunner = createFallbackRunner()
 
 export function createCorrelationId (): string {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {

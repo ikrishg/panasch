@@ -34,7 +34,7 @@ export function createOpenTelemetryTraceHook (
     return {
       trace_id: traceId,
       span_id: spanId,
-      trace_flags: `0${traceFlags.toString(16)}`
+      trace_flags: traceFlags.toString(16).padStart(2, '0')
     }
   }
 }
